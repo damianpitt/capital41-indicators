@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Capital41 | MIT License
-// CAPITAL41 FUSION CORE STRATEGY v3
+// CAPITAL41 FUSION CORE STRATEGY v4
 
 // What it does:
 // - Converts Fusion Scalp + Fusion Oscillator into a simple execution strategy.
 // - Uses the same four core metrics: EMA trend, RSI state, W%R state,
 //   and ATR/Volume expansion.
-// - Enters on Fusion Oscillator threshold breaks with trend alignment.
+// - Enters on the Fusion Scalp signal (default) or on Fusion Oscillator
+//   threshold breaks with trend alignment.
 // - Exits on momentum fade (oscillator back through midline) or EMA failure.
 //
 // v2 changes:
@@ -14,24 +15,42 @@
 //   and target levels remain consistent throughout the trade instead of shifting
 //   with each new bar's ATR value.
 //
+// v4 changes:
+// - FIXED: Oscillator scoring matches Fusion Oscillator v4: expansion only
+//          scores alongside RSI/W%R momentum, so trend no longer counts twice.
+// - ADDED: Entry mode. "Fusion Scalp signal" (default) enters on the exact
+//          four-condition signal Fusion Scalp draws, so the backtest tests that
+//          indicator. "Oscillator threshold" keeps the previous entry logic.
+// - FIXED: Position size is 95% of equity per trade (was a fixed 1 unit, e.g.
+//          1 BTC on a $10k account), with 2 ticks slippage and 100% margin.
+// - FIXED: Alerts use alert() calls, the alert method strategies support.
+// - FIXED: Volume filter is skipped on symbols with no volume data.
+// - ADDED: Badge position input.
+//
 // TradingView setup:
 // 1) Open TradingView -> Pine Editor.
 // 2) Paste this script, Save, and Add to chart.
 // 3) Use 30m on BTC or US stocks.
 // 4) Keep defaults first, then tune thresholds/risk inputs.
+// 5) For alerts, create an alert on the strategy using alert() function calls.
 //
 // Usage guide (30m):
-// - Long entry: trend is up and Fusion Oscillator crosses into strong bull zone.
-// - Short entry: trend is down and Fusion Oscillator crosses into strong bear zone.
+// - Default entry: the Fusion Scalp long/short signal (all four conditions).
+// - Oscillator mode: trend is up and Fusion Oscillator crosses into the strong
+//   bull zone (shorts mirror this in the bear zone).
 // - ATR TP/SL locks at entry for consistent risk model.
 
 
 
 //@version=6
-strategy("Capital41 Fusion Core Strategy v3", overlay = true, pyramiding = 0,
-         initial_capital = 10000, commission_type = strategy.commission.percent, commission_value = 0.075)
+strategy("Capital41 Fusion Core Strategy v4", overlay = true, pyramiding = 0,
+         initial_capital = 10000, default_qty_type = strategy.percent_of_equity, default_qty_value = 95,
+         commission_type = strategy.commission.percent, commission_value = 0.075,
+         slippage = 2, margin_long = 100, margin_short = 100)
 
 // Inputs
+
+entryMode   = input.string("Fusion Scalp signal", "Entry mode", options = ["Fusion Scalp signal", "Oscillator threshold"])
 
 emaLen      = input.int(50, "EMA length", minval = 5)
 showEMA     = input.bool(true, "Show EMA")
@@ -66,10 +85,22 @@ rrTarget    = input.float(1.5, "Risk-reward target", minval = 0.5, maxval = 10.0
 showSignals = input.bool(true, "Show entry markers")
 showBg      = input.bool(true, "Show setup background")
 showBadge   = input.bool(true, "Show status badge")
+badgePos    = input.string("Bottom Left", "Badge position", options = ["Top Right", "Top Left", "Top Center", "Bottom Right", "Bottom Left", "Bottom Center", "Middle Right", "Middle Left"])
 
 colorBull    = color.new(color.lime, 0)
 colorBear    = color.new(color.red, 0)
 colorNeutral = color.new(color.gray, 80)
+
+f_pos(_p) =>
+    switch _p
+        "Top Left"      => position.top_left
+        "Top Center"    => position.top_center
+        "Bottom Right"  => position.bottom_right
+        "Bottom Left"   => position.bottom_left
+        "Bottom Center" => position.bottom_center
+        "Middle Right"  => position.middle_right
+        "Middle Left"   => position.middle_left
+        => position.top_right
 
 // === Core metrics (same as Fusion Scalp/Oscillator) ===
 wr_manual(_high, _low, _close, _len) =>
@@ -98,13 +129,14 @@ wrShort = requireTurn ? wrShortTurn : wr > wrOB
 atr = ta.atr(atrLen)
 atrAvg = ta.sma(atr, atrAvgLen)
 atrExp = atrAvg > 0 and atr > atrAvg * atrExpMult
+hasVolume = ta.cum(nz(volume)) > 0
 volSma = ta.sma(volume, volLen)
-volOk = volSma > 0 and volume > volSma * volMult
+volOk = not hasVolume or (volSma > 0 and volume > volSma * volMult)
 expansionOK = atrExp and volOk
 
-// Fusion Oscillator scoring (same map as companion: 0-100)
-expLong = expansionOK and trendLong ? 1 : 0
-expShort = expansionOK and trendShort ? 1 : 0
+// Fusion Oscillator scoring (same map as companion v4: 0-100)
+expLong = expansionOK and (rsiLong or wrLong) ? 1 : 0
+expShort = expansionOK and (rsiShort or wrShort) ? 1 : 0
 scoreLong = (trendLong ? 1 : 0) + (rsiLong ? 1 : 0) + (wrLong ? 1 : 0) + expLong
 scoreShort = (trendShort ? 1 : 0) + (rsiShort ? 1 : 0) + (wrShort ? 1 : 0) + expShort
 
@@ -112,9 +144,17 @@ fusionRaw = scoreLong - scoreShort
 fusion = (fusionRaw + 4) * 12.5
 fusionSm = ta.sma(fusion, oscSmooth)
 
+// Entry setups
+scalpLong  = trendLong and rsiLong and wrLong and expansionOK
+scalpShort = trendShort and rsiShort and wrShort and expansionOK
+
 entryFilter = useExpFilter ? expansionOK : true
-longSetup = trendLong and fusionSm >= longTrig and entryFilter
-shortSetup = trendShort and fusionSm <= shortTrig and entryFilter
+oscLong  = trendLong and fusionSm >= longTrig and entryFilter
+oscShort = trendShort and fusionSm <= shortTrig and entryFilter
+
+useScalp   = entryMode == "Fusion Scalp signal"
+longSetup  = useScalp ? scalpLong : oscLong
+shortSetup = useScalp ? scalpShort : oscShort
 
 longEntry = barstate.isconfirmed and longSetup and not longSetup[1]
 shortEntry = barstate.isconfirmed and shortSetup and not shortSetup[1]
@@ -161,7 +201,7 @@ plotshape(showSignals and shortEntry, title = "Core Short Entry", style = shape.
 bgcolor(showBg ? (longSetup ? color.new(colorBull, 90) : shortSetup ? color.new(colorBear, 90) : na) : na)
 
 // Status badge
-var table status = table.new(position.bottom_left, 6, 1, border_width = 1)
+var table status = table.new(f_pos(badgePos), 6, 1, border_width = 1)
 if barstate.islast
     if showBadge
         trText = trendLong ? " EMA+ " : trendShort ? " EMA- " : " EMA0 "
@@ -181,7 +221,14 @@ if barstate.islast
         for i = 0 to 5
             table.cell(status, i, 0, "", bgcolor = color.new(color.black, 100), text_color = color.new(color.black, 100))
 
-alertcondition(longEntry, title = "Fusion Core Long", message = "Fusion Core Strategy: long entry on {{ticker}} ({{interval}})")
-alertcondition(shortEntry, title = "Fusion Core Short", message = "Fusion Core Strategy: short entry on {{ticker}} ({{interval}})")
-alertcondition(longExit, title = "Fusion Core Long Exit", message = "Fusion Core Strategy: long exit on {{ticker}} ({{interval}})")
-alertcondition(shortExit, title = "Fusion Core Short Exit", message = "Fusion Core Strategy: short exit on {{ticker}} ({{interval}})")
+// Alerts (strategies alert through alert() calls)
+alertSuffix = " on " + syminfo.ticker + " (" + timeframe.period + ")"
+
+if longEntry
+    alert("Fusion Core Strategy: long entry" + alertSuffix, alert.freq_once_per_bar_close)
+if shortEntry
+    alert("Fusion Core Strategy: short entry" + alertSuffix, alert.freq_once_per_bar_close)
+if longExit
+    alert("Fusion Core Strategy: long exit" + alertSuffix, alert.freq_once_per_bar_close)
+if shortExit
+    alert("Fusion Core Strategy: short exit" + alertSuffix, alert.freq_once_per_bar_close)

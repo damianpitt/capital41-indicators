@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Capital41 | MIT License
-// CAPITAL41 FUSION SCALP v3 (RSI + W%R + EMA + ATR/VOL)
+// CAPITAL41 FUSION SCALP v4 (RSI + W%R + EMA + ATR/VOL)
 
 // What it does:
 // - High-confluence fusion signal for 30m scalping.
@@ -11,12 +11,20 @@
 // - FIXED: Added barstate.isconfirmed to longSignal/shortSignal so signals are
 //   non-repainting (was missing, causing signals to appear/disappear intra-bar).
 //
-// Condition boxes (bottom-left):
+// v4 changes:
+// - FIXED: Hiding signals no longer disables the alerts.
+// - FIXED: Badge SIG cell shows the last closed bar's signal. It stayed empty
+//          on live charts because the live bar is never confirmed.
+// - FIXED: Volume filter is skipped on symbols with no volume data instead of
+//          blocking every signal.
+// - ADDED: Badge position input.
+//
+// Condition boxes (badge, top-left by default):
 // - EMA: EMA trend filter (EMA+ above, EMA- below).
 // - RSI: RSI condition (RSI+ long, RSI- short).
 // - WR: Williams %R condition (WR+ long, WR- short).
 // - VOL: ATR + Volume expansion filter (VOL+ true).
-// - SIG: Final confluence signal (SIG L or SIG S).
+// - SIG: Final confluence signal on the last closed bar (SIG L or SIG S).
 //
 // TradingView setup:
 // 1) Open TradingView -> Pine Editor.
@@ -34,7 +42,7 @@
 
 
 //@version=6
-indicator("Capital41 Fusion Scalp v3", overlay = true, max_labels_count = 50)
+indicator("Capital41 Fusion Scalp v4", overlay = true)
 
 
 // Inputs
@@ -60,6 +68,7 @@ volMult     = input.float(1.0, "Volume multiplier", minval = 0.5, maxval = 3.0)
 
 showSignals = input.bool(true, "Show signals")
 showBadge   = input.bool(true, "Show status badge")
+badgePos    = input.string("Top Left", "Badge position", options = ["Top Right", "Top Left", "Top Center", "Bottom Right", "Bottom Left", "Bottom Center", "Middle Right", "Middle Left"])
 badgeSize   = input.string("Normal", "Badge size", options = ["Small", "Normal", "Large", "Huge"])
 badgeBorder = input.int(2, "Badge border width", minval = 0, maxval = 4)
 
@@ -72,6 +81,17 @@ colorEMAByTrend = input.bool(true, "Color EMA by trend")
 colorBull    = color.new(color.lime, 0)
 colorBear    = color.new(color.red, 0)
 colorNeutral = color.new(color.gray, 80)
+
+f_pos(_p) =>
+    switch _p
+        "Top Left"      => position.top_left
+        "Top Center"    => position.top_center
+        "Bottom Right"  => position.bottom_right
+        "Bottom Left"   => position.bottom_left
+        "Bottom Center" => position.bottom_center
+        "Middle Right"  => position.middle_right
+        "Middle Left"   => position.middle_left
+        => position.top_right
 
 
 // Trend filter
@@ -107,25 +127,26 @@ wrLong  = requireTurn ? wrLongTurn  : wr < wrOS
 wrShort = requireTurn ? wrShortTurn : wr > wrOB
 
 
-// ATR + Volume expansion
+// ATR + Volume expansion (volume check skipped when the symbol has no volume data)
 atr = ta.atr(atrLen)
 atrAvg = ta.sma(atr, atrAvgLen)
 atrExp = atrAvg > 0 and atr > atrAvg * atrExpMult
 
+hasVolume = ta.cum(nz(volume)) > 0
 volSma = ta.sma(volume, volLen)
-volOk  = volSma > 0 and volume > volSma * volMult
+volOk  = not hasVolume or (volSma > 0 and volume > volSma * volMult)
 
 expansionOK = atrExp and volOk
 
 
-// Fusion signals (v2: barstate.isconfirmed added for non-repainting)
-longSignal  = showSignals and barstate.isconfirmed and trendLong and rsiLong and wrLong and expansionOK
-shortSignal = showSignals and barstate.isconfirmed and trendShort and rsiShort and wrShort and expansionOK
+// Fusion signals (confirmed; alerts do not depend on the display toggle)
+longSignal  = barstate.isconfirmed and trendLong and rsiLong and wrLong and expansionOK
+shortSignal = barstate.isconfirmed and trendShort and rsiShort and wrShort and expansionOK
 
-plotshape(longSignal, title = "Fusion Long", style = shape.triangleup,
+plotshape(showSignals and longSignal, title = "Fusion Long", style = shape.triangleup,
           location = location.belowbar, color = colorBull, size = size.small, text = "L")
 
-plotshape(shortSignal, title = "Fusion Short", style = shape.triangledown,
+plotshape(showSignals and shortSignal, title = "Fusion Short", style = shape.triangledown,
           location = location.abovebar, color = colorBear, size = size.small, text = "S")
 
 alertcondition(longSignal, title = "Fusion Long",
@@ -139,14 +160,18 @@ alertcondition(shortSignal, title = "Fusion Short",
 color bg = na
 bg := showTrendBg ? (trendLong ? color.new(colorBull, 92) : trendShort ? color.new(colorBear, 92) : na) : na
 bg := showExpBg and expansionOK ? color.new(color.orange, 92) : bg
-bg := showSignalBg ? (longSignal ? color.new(colorBull, 88) : shortSignal ? color.new(colorBear, 88) : bg) : bg
+bg := showSignalBg and showSignals ? (longSignal ? color.new(colorBull, 88) : shortSignal ? color.new(colorBear, 88) : bg) : bg
 bgcolor(bg)
 
 barcolor(showBarColor ? (trendLong ? color.new(colorBull, 60) : trendShort ? color.new(colorBear, 60) : na) : na)
 
 
+// Badge SIG reads the last closed bar (the live bar is never confirmed)
+sigLong  = barstate.isconfirmed ? longSignal : longSignal[1]
+sigShort = barstate.isconfirmed ? shortSignal : shortSignal[1]
+
 // Status badge (single row)
-var table status = table.new(position.top_left, 5, 1, border_width = badgeBorder)
+var table status = table.new(f_pos(badgePos), 5, 1, border_width = badgeBorder)
 badgeTextSize = badgeSize == "Huge" ? size.huge : badgeSize == "Large" ? size.large : badgeSize == "Normal" ? size.normal : size.small
 
 if barstate.islast
@@ -155,13 +180,13 @@ if barstate.islast
         rsiText = rsiLong ? " RSI+ " : rsiShort ? " RSI- " : " RSI0 "
         wrText  = wrLong ? " WR+ " : wrShort ? " WR- " : " WR0 "
         exText  = expansionOK ? " VOL+ " : " VOL0 "
-        sigText = longSignal ? " SIG L " : shortSignal ? " SIG S " : " SIG - "
+        sigText = sigLong ? " SIG L " : sigShort ? " SIG S " : " SIG - "
 
         table.cell(status, 0, 0, trText,  bgcolor = trendLong ? color.new(colorBull, 70) : trendShort ? color.new(colorBear, 70) : colorNeutral, text_color = color.white, text_size = badgeTextSize)
         table.cell(status, 1, 0, rsiText, bgcolor = rsiLong ? color.new(colorBull, 70) : rsiShort ? color.new(colorBear, 70) : colorNeutral, text_color = color.white, text_size = badgeTextSize)
         table.cell(status, 2, 0, wrText,  bgcolor = wrLong ? color.new(colorBull, 70) : wrShort ? color.new(colorBear, 70) : colorNeutral, text_color = color.white, text_size = badgeTextSize)
         table.cell(status, 3, 0, exText,  bgcolor = expansionOK ? color.new(color.orange, 70) : colorNeutral, text_color = color.white, text_size = badgeTextSize)
-        table.cell(status, 4, 0, sigText, bgcolor = longSignal ? color.new(colorBull, 60) : shortSignal ? color.new(colorBear, 60) : colorNeutral, text_color = color.white, text_size = badgeTextSize)
+        table.cell(status, 4, 0, sigText, bgcolor = sigLong ? color.new(colorBull, 60) : sigShort ? color.new(colorBear, 60) : colorNeutral, text_color = color.white, text_size = badgeTextSize)
     else
         for i = 0 to 4
             table.cell(status, i, 0, "", bgcolor = color.new(color.black, 100), text_color = color.new(color.black, 100))
