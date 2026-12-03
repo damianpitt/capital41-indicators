@@ -1,11 +1,19 @@
 // Copyright (c) 2026 Capital41 | MIT License
-// C41 KEY CALENDAR
+// CAPITAL41 KEY CALENDAR v2
 
 // What it does:
 // - Marks recurring market-effect calendar dates (not one-off anniversaries).
 // - Covers month/quarter/year turn windows, monthly OPEX, quarterly OPEX,
 //   OPEX-week start, earnings kickoff, and Russell rebalance.
 // - Supports two custom fixed-date slots.
+//
+// v2 changes:
+// - FIXED: With "US RTH only" on, the trading day starts at the first RTH bar.
+//          Before, the calendar day change itself had to fall inside RTH, so
+//          crypto and extended-hours charts never showed any event.
+// - FIXED: Month/quarter/year end tags (and their KEY flag) anchor to the last
+//          bar of the previous trading day in both modes.
+// - FIXED: Renamed from C41KeyCalendar to match the suite naming.
 //
 // TradingView setup:
 // 1) Open TradingView -> Pine Editor.
@@ -53,12 +61,12 @@
 //   Last Friday of June, tied to annual Russell index reconstitution.
 //   Known for concentrated close-auction volume and index-tracking turnover.
 // - Custom 1 / Custom 2:
-//   This id for User-defined fixed month/day reminders.
+//   User-defined fixed month/day reminders.
 
 
 
 //@version=6
-indicator("C41KeyCalendar", overlay = true, max_labels_count = 500, max_lines_count = 500)
+indicator("Capital41 Key Calendar v2", overlay = true, max_labels_count = 500, max_lines_count = 500)
 
 // Display inputs
 showLines = input.bool(true, "Show event lines")
@@ -104,14 +112,27 @@ f_lineStyle(_style) =>
     _style == "Dashed" ? line.style_dashed : _style == "Solid" ? line.style_solid : line.style_dotted
 
 f_daysInMonth(_year, _month) =>
-    isLeap = (math.mod(_year, 4) == 0 and math.mod(_year, 100) != 0) or (math.mod(_year, 400) == 0)
+    isLeap = (_year % 4 == 0 and _year % 100 != 0) or (_year % 400 == 0)
     _month == 2 ? (isLeap ? 29 : 28) : (_month == 4 or _month == 6 or _month == 9 or _month == 11 ? 30 : 31)
 
+// Trading-day detection: in RTH mode the day starts at the first RTH bar,
+// wherever the calendar day boundary falls (crypto, extended hours)
+rthMode = useUsRthOnly and timeframe.isintraday
 inUsRth = timeframe.isintraday ? not na(time(timeframe.period, "0930-1600", "America/New_York")) : true
 newDayRaw = ta.change(time("D")) != 0
-newDay = newDayRaw and (not useUsRthOnly or inUsRth)
-monthFlip = newDay and not na(month[1]) and month != month[1]
-yearFlip = newDay and not na(year[1]) and year != year[1]
+newDay = rthMode ? (inUsRth and not inUsRth[1]) : newDayRaw
+
+// Previous trading day state (updated at the bottom of the script)
+var int   prevDayMonth = na
+var int   prevDayYear  = na
+var int   prevDayTime  = na
+var int   lastDayBar   = na
+var float lastDayHigh  = na
+var float lastDayLow   = na
+var float lastDayPad   = na
+
+monthFlip = newDay and not na(prevDayMonth) and month != prevDayMonth
+yearFlip = newDay and not na(prevDayYear) and year != prevDayYear
 
 isQuarterMonth(_m) =>
     _m == 1 or _m == 4 or _m == 7 or _m == 10
@@ -120,13 +141,13 @@ isQuarterEndMonth(_m) =>
     _m == 3 or _m == 6 or _m == 9 or _m == 12
 
 isFixedHit(_enabled, _month, _day) =>
-    if not _enabled or not newDay or not barstate.isconfirmed
+    if not _enabled or not newDay or not barstate.isconfirmed or na(prevDayTime)
         false
     else
         targetThisYear = timestamp(year, _month, _day, 0, 0)
         targetPrevYear = timestamp(year - 1, _month, _day, 0, 0)
-        crossedThis = time >= targetThisYear and time[1] < targetThisYear
-        crossedPrev = time >= targetPrevYear and time[1] < targetPrevYear
+        crossedThis = prevDayTime < targetThisYear and time >= targetThisYear
+        crossedPrev = prevDayTime < targetPrevYear and time >= targetPrevYear
         crossedThis or crossedPrev
 
 atrPad = ta.atr(14) * linePadAtr
@@ -144,26 +165,27 @@ plotEventNow(_trigger, _title, _col) =>
             st = labelAnchor == "Top" ? label.style_label_down : label.style_label_up
             label.new(bar_index, y, _title, style = st, color = _col, textcolor = color.white, size = size.tiny)
 
+// Anchored to the last bar of the previous trading day
 plotEventPrev(_trigger, _title, _col) =>
-    if _trigger and bar_index > 0
-        prevTop = high[1] + atrPad[1]
-        prevBot = low[1] - atrPad[1]
+    if _trigger and not na(lastDayBar)
+        prevTop = lastDayHigh + lastDayPad
+        prevBot = lastDayLow - lastDayPad
         if showLines
-            line.new(bar_index - 1, prevBot, bar_index - 1, prevTop,
+            line.new(lastDayBar, prevBot, lastDayBar, prevTop,
                      extend = extend.both, color = color.new(_col, 45), style = lnStyle, width = lineWidth)
         if showLabels
             y = labelAnchor == "Top" ? prevTop : prevBot
             st = labelAnchor == "Top" ? label.style_label_down : label.style_label_up
-            label.new(bar_index - 1, y, _title, style = st, color = _col, textcolor = color.white, size = size.tiny)
+            label.new(lastDayBar, y, _title, style = st, color = _col, textcolor = color.white, size = size.tiny)
 
 // Recurring turn events (now)
 evMonthOpen = showMonthOpen and monthFlip
 evQuarterOpen = showQuarterOpen and monthFlip and isQuarterMonth(month)
 evYearOpen = showYearOpen and yearFlip
 
-// Recurring turn events (previous bar)
+// Recurring turn events (previous trading day)
 evMonthEndPrev = showMonthEnd and monthFlip
-evQuarterEndPrev = showQuarterEnd and monthFlip and isQuarterEndMonth(month[1])
+evQuarterEndPrev = showQuarterEnd and monthFlip and isQuarterEndMonth(prevDayMonth)
 evYearEndPrev = showYearEnd and yearFlip
 
 // Recurring scheduled flow events
@@ -205,8 +227,23 @@ keyDatePrev = evMonthEndPrev or evQuarterEndPrev or evYearEndPrev
 plotshape(showSignalMarker and keyDateNow, title = "C41 Key Date",
           style = shape.flag, location = location.top, color = color.new(color.yellow, 0), size = size.tiny, text = "KEY")
 
-plotshape(showSignalMarker and keyDatePrev, title = "C41 Key Date Prev",
-          style = shape.flag, location = location.top, offset = -1, color = color.new(color.yellow, 0), size = size.tiny, text = "KEY")
+// End-of-period KEY flag sits on the previous trading day's last bar
+if showSignalMarker and keyDatePrev and not na(lastDayBar)
+    label.new(lastDayBar, lastDayHigh, "KEY", yloc = yloc.abovebar, style = label.style_flag,
+              color = color.new(color.yellow, 0), textcolor = color.black, size = size.tiny)
 
 alertcondition(keyDateNow or keyDatePrev, title = "C41 Key Calendar Date",
                message = "Key Calendar: recurring key date active on {{ticker}} ({{interval}})")
+
+
+// Update previous trading day state (after all events above have used it)
+if newDay
+    prevDayMonth := month
+    prevDayYear  := year
+    prevDayTime  := time
+
+if not rthMode or inUsRth
+    lastDayBar  := bar_index
+    lastDayHigh := high
+    lastDayLow  := low
+    lastDayPad  := atrPad
