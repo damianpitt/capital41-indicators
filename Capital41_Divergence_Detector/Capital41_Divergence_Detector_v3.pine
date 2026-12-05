@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Capital41 | MIT License
-// CAPITAL41 DIVERGENCE DETECTOR v2 (RSI + Williams %R)
+// CAPITAL41 DIVERGENCE DETECTOR v3 (RSI + Williams %R)
 
 // What it does:
 // - Detects regular and hidden divergences on RSI and Williams %R.
@@ -7,10 +7,16 @@
 //   confirm it. Classic reversal signal.
 // - Hidden divergence: oscillator makes a new extreme but price does not confirm.
 //   Continuation signal within the existing trend.
-// - Uses pivot-based swing matching for reliable, non-repainting detection.
-//   Pivots require pivotLen bars of confirmation on each side before triggering.
+// - Uses pivot-based swing matching, evaluated on closed bars only so swings
+//   cannot appear and vanish on the live bar.
 // - Draws divergence lines on price between the two swing points.
 // - Scores conviction: both RSI + W%R diverging together = highest confidence (DIV+).
+//
+// v3 changes:
+// - FIXED: Swing pivots are only used on closed bars. The live bar is part of
+//          the pivot window, so markers, lines and alerts could appear and
+//          vanish mid-bar.
+// - ADDED: Badge position input.
 //
 // TradingView setup:
 // 1) Open TradingView -> Pine Editor.
@@ -30,7 +36,7 @@
 
 
 //@version=6
-indicator("Capital41 Divergence Detector v2", overlay = true, max_labels_count = 200, max_lines_count = 200)
+indicator("Capital41 Divergence Detector v3", overlay = true, max_lines_count = 200)
 
 // Inputs
 pivotLen    = input.int(5, "Pivot length", minval = 2, maxval = 20)
@@ -44,12 +50,24 @@ useRSI      = input.bool(true, "Use RSI for divergences")
 useWR       = input.bool(true, "Use Williams %R for divergences")
 showLines   = input.bool(true, "Draw divergence lines")
 showBadge   = input.bool(true, "Show status badge")
+badgePos    = input.string("Bottom Right", "Badge position", options = ["Top Right", "Top Left", "Top Center", "Bottom Right", "Bottom Left", "Bottom Center", "Middle Right", "Middle Left"])
 
 colorBull   = color.new(color.lime, 0)
 colorBear   = color.new(color.red, 0)
 colorHBull  = color.new(color.teal, 0)
 colorHBear  = color.new(color.orange, 0)
 colorNeutral = color.new(color.gray, 80)
+
+f_pos(_p) =>
+    switch _p
+        "Top Left"      => position.top_left
+        "Top Center"    => position.top_center
+        "Bottom Right"  => position.bottom_right
+        "Bottom Left"   => position.bottom_left
+        "Bottom Center" => position.bottom_center
+        "Middle Right"  => position.middle_right
+        "Middle Left"   => position.middle_left
+        => position.top_right
 
 
 // Oscillators
@@ -63,9 +81,11 @@ wr_manual(_high, _low, _close, _len) =>
 
 wr = wr_manual(high, low, close, wrLen)
 
-// Pivot detection (inherently non-repainting: confirmed pivotLen bars each side)
-ph = ta.pivothigh(high, pivotLen, pivotLen)
-pl = ta.pivotlow(low, pivotLen, pivotLen)
+// Pivot detection, used only on closed bars (the live bar is part of the pivot window)
+phRaw = ta.pivothigh(high, pivotLen, pivotLen)
+plRaw = ta.pivotlow(low, pivotLen, pivotLen)
+ph = barstate.isconfirmed ? phRaw : na
+pl = barstate.isconfirmed ? plRaw : na
 
 // Track last two swing highs with oscillator values at the pivot bar
 var float prevHigh = na,    var float lastHigh = na
@@ -199,7 +219,7 @@ else if bullHid
 else if bearHid
     lastDivDir := "BEAR", lastDivType := "HID", lastDivOsc := bearHidRSI ? "RSI" : "WR"
 
-var table status = table.new(position.bottom_right, 3, 1, border_width = 1)
+var table status = table.new(f_pos(badgePos), 3, 1, border_width = 1)
 if barstate.islast
     if showBadge
         dirBg = lastDivDir == "BULL" ? color.new(colorBull, 70) : lastDivDir == "BEAR" ? color.new(colorBear, 70) : colorNeutral
