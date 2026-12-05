@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Capital41 | MIT License
-// CAPITAL41 CRYPTO PERP STRESS
+// CAPITAL41 CRYPTO PERP STRESS v2
 
 // What it does:
 // - Detects crypto-specific stress using perp basis, OI impulse, and
@@ -7,6 +7,18 @@
 // - Flags long-squeeze risk, short-squeeze risk, cascade starts, and reset
 //   completion.
 // - Includes weekend sensitivity controls for 24/7 markets.
+//
+// v2 changes:
+// - FIXED: Badge shows SET SYMBOLS while spot and perp are the same symbol
+//          (the default), since the basis is always 0 until they are set.
+// - FIXED: Volume fallback for missing OI is off by default; bar-to-bar volume
+//          change is mostly noise. The badge shows OI n/a instead.
+// - FIXED: Cascade tags fire when the bar after a squeeze-risk bar closes
+//          beyond that bar's extreme. The old rule needed a recovered wick and a
+//          close below the prior low on the same bar, which almost never happens.
+// - FIXED: Badge LIQ, ST and SQ cells show the last closed bar instead of
+//          staying empty on live charts.
+// - ADDED: Badge position input.
 //
 // TradingView setup:
 // 1) Open TradingView -> Pine Editor.
@@ -17,19 +29,19 @@
 // Usage guide:
 // - Long-squeeze risk: crowded longs + OI build + downside liquidation wick.
 // - Short-squeeze risk: crowded shorts + OI build + upside liquidation wick.
-// - Cascade tags: stress + break of prior bar extreme.
+// - Cascade tags: the next bar closes beyond the squeeze-risk bar's extreme.
 // - Reset complete: basis normalizes, OI flushes, and volatility compresses.
 
 
 
 //@version=6
-indicator("Capital41 Crypto Perp Stress", overlay = true, max_labels_count = 200)
+indicator("Capital41 Crypto Perp Stress v2", overlay = true, max_labels_count = 200)
 
 // Symbol inputs
 spotSymbol = input.symbol(syminfo.tickerid, "Spot symbol")
 perpSymbol = input.symbol(syminfo.tickerid, "Perp symbol")
 oiSymbol = input.string("", "OI symbol (optional)")
-useVolumeFallback = input.bool(true, "Use volume fallback when OI missing")
+useVolumeFallback = input.bool(false, "Use volume fallback when OI missing")
 
 // Core thresholds
 basisPosPct = input.float(0.25, "Positive basis threshold %", minval = 0.01, maxval = 5.0, step = 0.01)
@@ -58,6 +70,7 @@ weekendWickFactor = input.float(0.90, "Weekend wick factor", minval = 0.5, maxva
 showSignals = input.bool(true, "Show signal markers")
 showBg = input.bool(true, "Show stress background")
 showBadge = input.bool(true, "Show status badge")
+badgePos = input.string("Top Right", "Badge position", options = ["Top Right", "Top Left", "Top Center", "Bottom Right", "Bottom Left", "Bottom Center", "Middle Right", "Middle Left"])
 showEMA = input.bool(false, "Show trend EMA")
 emaLen = input.int(50, "Trend EMA length", minval = 5)
 
@@ -69,10 +82,22 @@ colorNeutral = color.new(color.gray, 80)
 f_clamp(_x, _lo, _hi) =>
     math.max(_lo, math.min(_hi, _x))
 
+f_pos(_p) =>
+    switch _p
+        "Top Left"      => position.top_left
+        "Top Center"    => position.top_center
+        "Bottom Right"  => position.bottom_right
+        "Bottom Left"   => position.bottom_left
+        "Bottom Center" => position.bottom_center
+        "Middle Right"  => position.middle_right
+        "Middle Left"   => position.middle_left
+        => position.top_right
+
 
 // Market data
 spotClose = request.security(spotSymbol, timeframe.period, close, lookahead = barmerge.lookahead_off)
 perpClose = request.security(perpSymbol, timeframe.period, close, lookahead = barmerge.lookahead_off)
+symbolsSet = spotSymbol != perpSymbol
 
 basisPct = spotClose > 0 ? (perpClose - spotClose) / spotClose * 100.0 : 0.0
 
@@ -123,8 +148,9 @@ oiFlush = oiValid and oiChg <= -oiFlushThr
 longSqueezeRisk = crowdedLong and oiBuild and liqDown
 shortSqueezeRisk = crowdedShort and oiBuild and liqUp
 
-cascadeDown = longSqueezeRisk and close < low[1]
-cascadeUp = shortSqueezeRisk and close > high[1]
+// Cascade: the bar after a squeeze-risk bar closes beyond that bar's extreme
+cascadeDown = barstate.isconfirmed and longSqueezeRisk[1] and close < low[1]
+cascadeUp = barstate.isconfirmed and shortSqueezeRisk[1] and close > high[1]
 
 basisNeutral = math.abs(basisPct) <= neutralBasisThr
 volCompression = atrAvg > 0 and atr < atrAvg * compAtrMult
@@ -133,11 +159,18 @@ resetComplete = basisNeutral and oiFlush and volCompression and barstate.isconfi
 crowdedTrendUp = trendUp and crowdedLong and oiBuild and not liqDown
 crowdedTrendDn = trendDn and crowdedShort and oiBuild and not liqUp
 
+// Last closed bar values for the badge (the live bar is never confirmed)
+liqUpLast = barstate.isconfirmed ? liqUp : liqUp[1]
+liqDownLast = barstate.isconfirmed ? liqDown : liqDown[1]
+lsqLast = barstate.isconfirmed ? longSqueezeRisk : longSqueezeRisk[1]
+ssqLast = barstate.isconfirmed ? shortSqueezeRisk : shortSqueezeRisk[1]
+resetLast = barstate.isconfirmed ? resetComplete : resetComplete[1]
+
 
 // Stress meter (0-100)
 basisStress = f_clamp(math.abs(basisPct) / math.abs(posBasisThr) * 35.0, 0.0, 35.0)
 oiStress = f_clamp(math.max(oiChg, 0.0) / oiImpulseThr * 30.0, 0.0, 30.0)
-wickStress = (liqUp or liqDown) ? 25.0 : 0.0
+wickStress = (liqUpLast or liqDownLast) ? 25.0 : 0.0
 trendStress = (crowdedTrendUp or crowdedTrendDn) ? 10.0 : 0.0
 stress = f_clamp(basisStress + oiStress + wickStress + trendStress, 0.0, 100.0)
 
@@ -165,22 +198,22 @@ bgcolor(showBg ? (longSqueezeRisk ? color.new(colorBear, 88) :
 
 
 // Status badge
-var table status = table.new(position.top_right, 6, 1, border_width = 1)
+var table status = table.new(f_pos(badgePos), 6, 1, border_width = 1)
 if barstate.islast
     if showBadge
-        bText = " BAS " + str.tostring(basisPct, "#.###") + "% "
-        oiText = " OI " + str.tostring(oiChg, "#.##") + "% "
+        bText = symbolsSet ? " BAS " + str.tostring(basisPct, "#.###") + "% " : " SET SYMBOLS "
+        oiText = oiValid ? " OI " + str.tostring(oiChg, "#.##") + "% " : " OI n/a "
         wkText = isWeekend ? " WKND " : " WKDY "
-        liqText = liqUp ? " LIQ U " : liqDown ? " LIQ D " : " LIQ 0 "
+        liqText = liqUpLast ? " LIQ U " : liqDownLast ? " LIQ D " : " LIQ 0 "
         stText = " ST " + str.tostring(stress, "#.0") + " "
-        sigText = longSqueezeRisk ? " SQ D " : shortSqueezeRisk ? " SQ U " : resetComplete ? " RESET " : " - "
+        sigText = lsqLast ? " SQ D " : ssqLast ? " SQ U " : resetLast ? " RESET " : " - "
 
-        table.cell(status, 0, 0, bText, bgcolor = crowdedLong ? color.new(colorWarn, 65) : crowdedShort ? color.new(colorBear, 65) : colorNeutral, text_color = color.white, text_size = size.tiny)
+        table.cell(status, 0, 0, bText, bgcolor = not symbolsSet ? color.new(colorWarn, 55) : crowdedLong ? color.new(colorWarn, 65) : crowdedShort ? color.new(colorBear, 65) : colorNeutral, text_color = color.white, text_size = size.tiny)
         table.cell(status, 1, 0, oiText, bgcolor = oiBuild ? color.new(colorWarn, 65) : oiFlush ? color.new(colorBull, 70) : colorNeutral, text_color = color.white, text_size = size.tiny)
         table.cell(status, 2, 0, wkText, bgcolor = isWeekend ? color.new(color.blue, 72) : color.new(color.gray, 75), text_color = color.white, text_size = size.tiny)
-        table.cell(status, 3, 0, liqText, bgcolor = liqUp ? color.new(colorBull, 65) : liqDown ? color.new(colorBear, 65) : colorNeutral, text_color = color.white, text_size = size.tiny)
+        table.cell(status, 3, 0, liqText, bgcolor = liqUpLast ? color.new(colorBull, 65) : liqDownLast ? color.new(colorBear, 65) : colorNeutral, text_color = color.white, text_size = size.tiny)
         table.cell(status, 4, 0, stText, bgcolor = stress >= 70 ? color.new(colorBear, 65) : stress >= 45 ? color.new(colorWarn, 65) : color.new(colorBull, 70), text_color = color.white, text_size = size.tiny)
-        table.cell(status, 5, 0, sigText, bgcolor = longSqueezeRisk ? color.new(colorBear, 60) : shortSqueezeRisk ? color.new(colorBull, 60) : resetComplete ? color.new(colorWarn, 65) : colorNeutral, text_color = color.white, text_size = size.tiny)
+        table.cell(status, 5, 0, sigText, bgcolor = lsqLast ? color.new(colorBear, 60) : ssqLast ? color.new(colorBull, 60) : resetLast ? color.new(colorWarn, 65) : colorNeutral, text_color = color.white, text_size = size.tiny)
     else
         for i = 0 to 5
             table.cell(status, i, 0, "", bgcolor = color.new(color.black, 100), text_color = color.new(color.black, 100))
