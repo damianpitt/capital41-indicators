@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Capital41 | MIT License
-// CAPITAL41 LIQUIDITY VOID + IMBALANCE MAP
+// CAPITAL41 LIQUIDITY VOID + IMBALANCE MAP v2
 
 // What it does:
 // - Detects bullish/bearish fair value gaps (imbalances) on LTF and optional HTF.
@@ -7,13 +7,28 @@
 // - Tracks each zone's age and fill percentage to rank urgency.
 // - Highlights breaker events when a fully-filled zone fails through its far edge.
 //
+// v2 changes:
+// - FIXED: HTF gaps come from the last closed HTF bar ([1] with lookahead_on)
+//          and are detected with timeframe.change, so zones appear at the same
+//          time on history and live (history was one HTF bar late).
+// - FIXED: Breakers trigger on any later close beyond the far edge of a filled
+//          zone, not only on the bar that completed the fill. Filled zones stay
+//          tracked for this and no longer merge with new gaps.
+// - FIXED: Minimum gap size also scales with ATR, so tiny gaps on high-priced
+//          symbols no longer flood the map.
+// - FIXED: At the zone limit, filled zones are dropped first, then LTF zones,
+//          so LTF noise no longer pushes out HTF zones.
+// - FIXED: No zone-entry alert on the bar that creates the zone; entry alerts
+//          gated by barstate.isconfirmed.
+// - ADDED: Urgency table position input.
+//
 // TradingView setup:
 // 1) Open TradingView -> Pine Editor.
 // 2) Paste this script, Save, and Add to chart.
 // 3) Use 5m-1h for intraday mapping; keep HTF enabled for context.
 // 4) Start with defaults, then raise Max active zones only if needed.
 //
-// Usage guide (30m/4h):
+// Usage guide (5m-1h):
 // - Fresh HTF zones (low age, low fill %) carry the highest urgency.
 // - Top-entry alerts catch first contact; bottom-entry alerts catch deep fills.
 // - Breaker tags mark when a void fills and price pushes through the far side.
@@ -22,7 +37,7 @@
 
 
 //@version=6
-indicator("Capital41 Liquidity Void + Imbalance Map", overlay = true, max_boxes_count = 300, max_labels_count = 200)
+indicator("Capital41 Liquidity Void + Imbalance Map v2", overlay = true, max_boxes_count = 300, max_labels_count = 200)
 
 // Inputs
 useHTF          = input.bool(true, "Use higher-timeframe voids")
@@ -30,22 +45,37 @@ htf             = input.timeframe("240", "Higher timeframe")
 mergeOverlaps   = input.bool(true, "Merge overlapping zones")
 maxZones        = input.int(35, "Max active zones", minval = 5, maxval = 150)
 minTicks        = input.int(2, "Minimum gap size (ticks)", minval = 1, maxval = 100)
+minGapAtr       = input.float(0.10, "Minimum gap size (ATR)", minval = 0.0, maxval = 2.0, step = 0.05)
 
 freshBars       = input.int(80, "Freshness bars", minval = 10, maxval = 500)
 freshTransp     = input.int(78, "Fresh zone transparency", minval = 0, maxval = 100)
 staleTransp     = input.int(93, "Stale zone transparency", minval = 0, maxval = 100)
 removeFilled    = input.bool(false, "Remove fully-filled zones")
 showRankTable   = input.bool(true, "Show urgency table")
+tablePos        = input.string("Top Right", "Urgency table position", options = ["Top Right", "Top Left", "Top Center", "Bottom Right", "Bottom Left", "Bottom Center", "Middle Right", "Middle Left"])
 showFilledLabel = input.bool(true, "Show breaker labels")
 
 colorBull = color.new(color.lime, 0)
 colorBear = color.new(color.red, 0)
 
+atrGap = ta.atr(14)
+
 f_clamp(_x, _lo, _hi) =>
     math.max(_lo, math.min(_hi, _x))
 
+f_pos(_p) =>
+    switch _p
+        "Top Left"      => position.top_left
+        "Top Center"    => position.top_center
+        "Bottom Right"  => position.bottom_right
+        "Bottom Left"   => position.bottom_left
+        "Bottom Center" => position.bottom_center
+        "Middle Right"  => position.middle_right
+        "Middle Left"   => position.middle_left
+        => position.top_right
+
 f_gapSizeOk(_top, _bottom) =>
-    (_top - _bottom) >= syminfo.mintick * minTicks
+    (_top - _bottom) >= math.max(syminfo.mintick * minTicks, nz(atrGap) * minGapAtr)
 
 f_fillPct(_dir, _top, _bottom) =>
     h = _top - _bottom
@@ -68,6 +98,33 @@ var int[]   zoneBorn   = array.new_int()
 var float[] zoneFill   = array.new_float()   // 0..100
 var bool[]  zoneActive = array.new_bool()
 var string[] zoneSrc   = array.new_string()  // LTF or HTF
+var bool[]  zoneBrk    = array.new_bool()    // breaker already fired
+
+// Drops one zone at the limit: oldest filled/inactive first, then oldest LTF, then oldest overall
+f_evictOne() =>
+    sz = array.size(zoneTop)
+    idx = -1
+    for i = 0 to sz - 1
+        if not array.get(zoneActive, i) or array.get(zoneFill, i) >= 100.0
+            idx := i
+            break
+    if idx < 0
+        for i = 0 to sz - 1
+            if array.get(zoneSrc, i) == "LTF"
+                idx := i
+                break
+    if idx < 0
+        idx := 0
+    box.delete(array.get(zoneBox, idx))
+    array.remove(zoneBox, idx)
+    array.remove(zoneTop, idx)
+    array.remove(zoneBottom, idx)
+    array.remove(zoneDir, idx)
+    array.remove(zoneBorn, idx)
+    array.remove(zoneFill, idx)
+    array.remove(zoneActive, idx)
+    array.remove(zoneSrc, idx)
+    array.remove(zoneBrk, idx)
 
 f_addZone(_top, _bottom, _dir, _src) =>
     if _top > _bottom and f_gapSizeOk(_top, _bottom)
@@ -75,7 +132,7 @@ f_addZone(_top, _bottom, _dir, _src) =>
 
         if mergeOverlaps and array.size(zoneTop) > 0
             for i = 0 to array.size(zoneTop) - 1
-                if array.get(zoneActive, i) and array.get(zoneDir, i) == _dir
+                if array.get(zoneActive, i) and array.get(zoneDir, i) == _dir and array.get(zoneFill, i) < 100.0
                     t = array.get(zoneTop, i)
                     b = array.get(zoneBottom, i)
                     overlap = _bottom <= t and _top >= b
@@ -96,15 +153,7 @@ f_addZone(_top, _bottom, _dir, _src) =>
 
         if not merged
             if array.size(zoneTop) >= maxZones
-                oldBox = array.shift(zoneBox)
-                box.delete(oldBox)
-                array.shift(zoneTop)
-                array.shift(zoneBottom)
-                array.shift(zoneDir)
-                array.shift(zoneBorn)
-                array.shift(zoneFill)
-                array.shift(zoneActive)
-                array.shift(zoneSrc)
+                f_evictOne()
 
             initColor = _dir == 1 ? color.new(colorBull, freshTransp) : color.new(colorBear, freshTransp)
             initBorder = _dir == 1 ? color.new(colorBull, 35) : color.new(colorBear, 35)
@@ -120,6 +169,7 @@ f_addZone(_top, _bottom, _dir, _src) =>
             array.push(zoneFill, 0.0)
             array.push(zoneActive, true)
             array.push(zoneSrc, _src)
+            array.push(zoneBrk, false)
 
 // LTF FVG detection (3-candle imbalance)
 ltfBull = barstate.isconfirmed and low > high[2]
@@ -132,27 +182,16 @@ if ltfBear
     f_addZone(low[2], high, -1, "LTF")
 
 
-// HTF FVG detection, confirmed on HTF close
-htfTime = request.security(syminfo.tickerid, htf, time, lookahead = barmerge.lookahead_off)
-newHtfBar = ta.change(htfTime) != 0
-
-htfBullRaw = request.security(syminfo.tickerid, htf, low > high[2], lookahead = barmerge.lookahead_off)
-htfBearRaw = request.security(syminfo.tickerid, htf, high < low[2], lookahead = barmerge.lookahead_off)
-
-htfBullTop = request.security(syminfo.tickerid, htf, low, lookahead = barmerge.lookahead_off)
-htfBullBottom = request.security(syminfo.tickerid, htf, high[2], lookahead = barmerge.lookahead_off)
-
-htfBearTop = request.security(syminfo.tickerid, htf, low[2], lookahead = barmerge.lookahead_off)
-htfBearBottom = request.security(syminfo.tickerid, htf, high, lookahead = barmerge.lookahead_off)
-
-htfBullConfirmed = not na(htfBullRaw[1]) and htfBullRaw[1]
-htfBearConfirmed = not na(htfBearRaw[1]) and htfBearRaw[1]
+// HTF FVG detection from the last closed HTF bar ([1] + lookahead_on: same on history and live)
+[htfBull, htfBear, htfBullTop, htfBullBottom, htfBearTop, htfBearBottom] = request.security(syminfo.tickerid, htf,
+     [low[1] > high[3], high[1] < low[3], low[1], high[3], low[3], high[1]], lookahead = barmerge.lookahead_on)
+newHtfBar = timeframe.change(htf)
 
 if useHTF and newHtfBar
-    if htfBullConfirmed
-        f_addZone(htfBullTop[1], htfBullBottom[1], 1, "HTF")
-    if htfBearConfirmed
-        f_addZone(htfBearTop[1], htfBearBottom[1], -1, "HTF")
+    if htfBull
+        f_addZone(htfBullTop, htfBullBottom, 1, "HTF")
+    if htfBear
+        f_addZone(htfBearTop, htfBearBottom, -1, "HTF")
 
 
 // Zone maintenance, fill tracking, urgency ranking
@@ -187,26 +226,34 @@ if zoneCount > 0
             fillNow = math.max(prevFill, f_fillPct(dir, top, bottom))
             array.set(zoneFill, i, fillNow)
 
-            box.set_right(bx, bar_index + 1)
-            box.set_top(bx, top)
-            box.set_bottom(bx, bottom)
+            if not na(bx)
+                box.set_right(bx, bar_index + 1)
+                box.set_top(bx, top)
+                box.set_bottom(bx, bottom)
 
             if fillNow >= 100.0
-                if prevFill < 100.0 and barstate.isconfirmed
+                // Breaker: first confirmed close beyond the far edge of a filled zone
+                if not array.get(zoneBrk, i) and barstate.isconfirmed
                     if dir == 1 and close < bottom
                         breakerDown := true
+                        array.set(zoneBrk, i, true)
                         if showFilledLabel
                             label.new(bar_index, bottom, "BRK DN", style = label.style_label_down,
                                       color = color.new(colorBear, 0), textcolor = color.white, size = size.tiny)
                     if dir == -1 and close > top
                         breakerUp := true
+                        array.set(zoneBrk, i, true)
                         if showFilledLabel
                             label.new(bar_index, top, "BRK UP", style = label.style_label_up,
                                       color = color.new(colorBull, 0), textcolor = color.white, size = size.tiny)
 
                 if removeFilled
-                    box.delete(bx)
-                    array.set(zoneActive, i, false)
+                    // Box goes away on fill; the zone stays tracked until its breaker fires
+                    if not na(bx)
+                        box.delete(bx)
+                        array.set(zoneBox, i, na)
+                    if array.get(zoneBrk, i)
+                        array.set(zoneActive, i, false)
                 else
                     box.set_bgcolor(bx, color.new(color.gray, 92))
                     box.set_border_color(bx, color.new(color.gray, 78))
@@ -218,8 +265,9 @@ if zoneCount > 0
                 box.set_bgcolor(bx, zoneColor)
                 box.set_border_color(bx, borderColor)
 
-                touchTop = dir == 1 ? (low <= top and low[1] > top) : (high >= top and high[1] < top)
-                touchBottom = dir == 1 ? (low <= bottom and low[1] > bottom) : (high >= bottom and high[1] < bottom)
+                // No entry events on the bar that created the zone
+                touchTop = age > 0 and (dir == 1 ? (low <= top and low[1] > top) : (high >= top and high[1] < top))
+                touchBottom = age > 0 and (dir == 1 ? (low <= bottom and low[1] > bottom) : (high >= bottom and high[1] < bottom))
 
                 enteredTop := enteredTop or touchTop
                 enteredBottom := enteredBottom or touchBottom
@@ -244,7 +292,7 @@ if zoneCount > 0
                     topIdx3 := i
 
 // Urgency table
-var table rank = table.new(position.top_right, 4, 4, border_width = 1)
+var table rank = table.new(f_pos(tablePos), 4, 4, border_width = 1)
 if barstate.islast
     if showRankTable
         table.cell(rank, 0, 0, "Rank", bgcolor = color.new(color.black, 0), text_color = color.white, text_size = size.tiny)
@@ -290,10 +338,10 @@ if barstate.islast
             for r = 0 to 3
                 table.cell(rank, c, r, "", bgcolor = color.new(color.black, 100), text_color = color.new(color.black, 100))
 
-newVoid = ltfBull or ltfBear or (useHTF and newHtfBar and (htfBullConfirmed or htfBearConfirmed))
+newVoid = ltfBull or ltfBear or (useHTF and newHtfBar and (htfBull or htfBear))
 
 alertcondition(newVoid, title = "New Void/Imbalance", message = "Void Map: new imbalance on {{ticker}} ({{interval}})")
-alertcondition(enteredTop, title = "Void Top Entry", message = "Void Map: price entered zone top on {{ticker}} ({{interval}})")
-alertcondition(enteredBottom, title = "Void Deep Fill", message = "Void Map: price reached zone bottom on {{ticker}} ({{interval}})")
+alertcondition(enteredTop and barstate.isconfirmed, title = "Void Top Entry", message = "Void Map: price entered zone top on {{ticker}} ({{interval}})")
+alertcondition(enteredBottom and barstate.isconfirmed, title = "Void Deep Fill", message = "Void Map: price reached zone bottom on {{ticker}} ({{interval}})")
 alertcondition(breakerUp, title = "Bullish Breaker", message = "Void Map: bearish void failed upward (breaker up) on {{ticker}} ({{interval}})")
 alertcondition(breakerDown, title = "Bearish Breaker", message = "Void Map: bullish void failed downward (breaker down) on {{ticker}} ({{interval}})")
