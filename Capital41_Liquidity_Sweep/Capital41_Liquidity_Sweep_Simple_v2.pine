@@ -1,11 +1,17 @@
 // Copyright (c) 2026 Capital41 | MIT License
-// CAPITAL41 LIQUIDITY SWEEP SIMPLE
+// CAPITAL41 LIQUIDITY SWEEP SIMPLE v2
 
 // What it does:
-// - Detects liquidity sweeps where price breaks a recent swing level and closes
-//   back inside the range with above-average volume.
+// - Detects liquidity sweeps where price breaks the recent N-bar high/low and
+//   closes back inside the range with above-average volume.
 // - Marks single sweeps and optional consecutive sweeps at similar levels.
 // - Non-repainting: signals only after bar close.
+//
+// v2 changes:
+// - FIXED: "Same level" tolerance for consecutive sweeps is ATR-based (it was a
+//          fixed 0.5% of price, about 50 pips on EURUSD).
+// - FIXED: Volume filter is skipped on symbols with no volume data instead of
+//          blocking every sweep.
 //
 // TradingView setup:
 // 1) Open TradingView -> Pine Editor.
@@ -22,7 +28,7 @@
 
 
 //@version=6
-indicator("Capital41 Liquidity Sweep Simple", overlay = true, max_labels_count = 50)
+indicator("Capital41 Liquidity Sweep Simple v2", overlay = true)
 
 // Inputs tuned for 30m-4H
 lenHighLow       = input.int(20, "Lookback bars", minval = 2)
@@ -30,6 +36,7 @@ volLookback      = input.int(50, "Volume SMA length", minval = 5)
 minVolRatio      = input.float(1.2, "Min volume ratio", minval = 1.0, maxval = 3.0)
 trackConsecutive = input.bool(true, "Show high-prob sweeps")
 maxBarsBetween   = input.int(10, "Max bars between sweeps", minval = 1, maxval = 100)
+sameLevelAtr     = input.float(0.5, "Same-level tolerance (ATR)", minval = 0.05, maxval = 3.0, step = 0.05)
 
 colorBull = color.new(color.lime, 0)
 colorBear = color.new(color.red, 0)
@@ -38,10 +45,11 @@ colorBear = color.new(color.red, 0)
 priorHigh = ta.highest(high[1], lenHighLow)
 priorLow  = ta.lowest(low[1],  lenHighLow)
 
-// Volume filter
+// Volume filter (skipped when the symbol has no volume data)
+hasVolume = ta.cum(nz(volume)) > 0
 volSma   = ta.sma(volume, volLookback)
 volRatio = volSma > 0 ? volume / volSma : 0
-highVol  = volRatio >= minVolRatio
+highVol  = not hasVolume or volRatio >= minVolRatio
 
 // Sweep logic (confirmed close back inside range)
 bullSweep = low < priorLow and close >= priorLow and highVol and barstate.isconfirmed
@@ -56,7 +64,7 @@ var int   lastBullBar = na
 var int   lastBearBar = na
 
 
-tolerance = close * 0.005
+tolerance = ta.atr(14) * sameLevelAtr
 sameLevelBull  = not na(lastBullLevel) and math.abs(priorLow - lastBullLevel) <= tolerance
 sameLevelBear  = not na(lastBearLevel) and math.abs(priorHigh - lastBearLevel) <= tolerance
 withinBarsBull = not na(lastBullBar) and bar_index - lastBullBar <= maxBarsBetween
