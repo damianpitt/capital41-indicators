@@ -1,0 +1,157 @@
+// Copyright (c) 2026 Capital41 | MIT License
+// CAPITAL41 SESSION FLOW SIMPLE v3
+
+// What it does:
+// - Draws session boxes for Asia, London, and New York, each in its own
+//   local timezone (daylight saving handled automatically).
+// - Tracks each session high/low and optional open line.
+// - Optional breakout markers when price breaks the prior session range.
+//
+// v2 changes:
+// - FIXED: Breakout markers and alerts gated by barstate.isconfirmed, so they
+//          print on bar close rather than the moment price ticks through the
+//          prior session level.
+//
+// v3 changes:
+// - FIXED: Each session has its own timezone and is tracked independently, so
+//          overlapping sessions all draw. Before, London 0800-1600 New York time
+//          covered the whole New York session and its box never appeared.
+// - FIXED: Default session times match the Tokyo, London and New York cash
+//          sessions.
+// - FIXED: The box of the session in progress extends bar by bar.
+// - FIXED: Session label no longer shows a double minus on down sessions.
+// - FIXED: Range label compares each session with its own previous session
+//          (London vs London) instead of with a different session type.
+//
+// TradingView setup:
+// 1) Open TradingView -> Pine Editor.
+// 2) Paste this script, Save, and Add to chart.
+// 3) Use 30m or 4h on BTC or US stocks.
+// 4) If you trade futures, set chart session to "All Sessions" to see Asia/London.
+// 5) Adjust each session's hours and timezone if your market differs.
+//
+// Usage guide (30m/4h):
+// - Keep boxes on for context; turn on breakouts only if you trade them.
+// - For US stocks, focus on New York session and pre-market London context.
+// - For BTC, all sessions are active; boxes help identify liquidity windows.
+
+
+
+//@version=6
+indicator("Capital41 Session Flow Simple v3", overlay = true, max_boxes_count = 300, max_labels_count = 50, max_lines_count = 50)
+
+// Inputs
+sessAsia   = input.session("0900-1530", "Asia session")
+tzAsia     = input.string("Asia/Tokyo", "Asia timezone",
+                          options = ["Asia/Tokyo", "Asia/Hong_Kong", "Asia/Singapore", "Australia/Sydney", "Europe/London", "Europe/Berlin", "America/New_York", "America/Chicago", "Etc/UTC"])
+sessLondon = input.session("0800-1630", "London session")
+tzLondon   = input.string("Europe/London", "London timezone",
+                          options = ["Asia/Tokyo", "Asia/Hong_Kong", "Asia/Singapore", "Australia/Sydney", "Europe/London", "Europe/Berlin", "America/New_York", "America/Chicago", "Etc/UTC"])
+sessNY     = input.session("0930-1600", "New York session")
+tzNY       = input.string("America/New_York", "New York timezone",
+                          options = ["Asia/Tokyo", "Asia/Hong_Kong", "Asia/Singapore", "Australia/Sydney", "Europe/London", "Europe/Berlin", "America/New_York", "America/Chicago", "Etc/UTC"])
+
+showBoxes    = input.bool(true, "Show session boxes")
+showOpenLine = input.bool(false, "Show session open")
+showBreakout = input.bool(false, "Show breakouts")
+showLabels   = input.bool(false, "Show session range label")
+
+colorAsia   = color.new(color.teal,  88)
+colorLondon = color.new(color.orange, 88)
+colorNY     = color.new(color.blue,  88)
+colorBull   = color.new(color.lime, 0)
+colorBear   = color.new(color.red, 0)
+
+// Session state, one object per session
+type SessState
+    float hi
+    float lo
+    float op
+    float cl
+    float prevRange
+    box   bx
+    line  ln
+
+var SessState asia   = SessState.new()
+var SessState london = SessState.new()
+var SessState ny     = SessState.new()
+
+// Updates one session; returns true on the bar where it just ended
+f_track(SessState s, bool inS, bool wasIn, color boxCol) =>
+    ended = wasIn and not inS
+    if ended
+        if not na(s.bx)
+            box.set_right(s.bx, bar_index)
+        if not na(s.ln)
+            line.set_x2(s.ln, bar_index)
+        rangeNow = s.hi - s.lo
+        if showLabels and not na(s.prevRange) and s.prevRange > 0
+            changePct = (rangeNow - s.prevRange) / s.prevRange * 100.0
+            priceChangePct = s.op != 0 ? (s.cl - s.op) / s.op * 100.0 : 0.0
+            volStatus = changePct > 10 ? "Expanding" : changePct < -10 ? "Contracting" : "Neutral"
+            sign = priceChangePct >= 0 ? "+" : ""
+            txt = volStatus + " " + sign + str.tostring(priceChangePct, "#.##") + "%"
+            lblColor = priceChangePct >= 0 ? colorBull : colorBear
+            label.new(bar_index, s.hi + rangeNow * 0.12, txt, style = label.style_label_down,
+                      textcolor = color.white, color = lblColor, size = size.tiny)
+        s.prevRange := rangeNow
+    if inS and not wasIn
+        s.hi := high
+        s.lo := low
+        s.op := open
+        s.cl := close
+        s.bx := showBoxes ? box.new(left = bar_index, top = high, right = bar_index + 1, bottom = low, border_width = 0, bgcolor = boxCol) : na
+        s.ln := showOpenLine ? line.new(bar_index, open, bar_index + 1, open, color = color.new(color.yellow, 0), width = 1, style = line.style_dashed) : na
+    if inS
+        s.hi := math.max(s.hi, high)
+        s.lo := math.min(s.lo, low)
+        s.cl := close
+        if not na(s.bx)
+            box.set_top(s.bx, s.hi)
+            box.set_bottom(s.bx, s.lo)
+            box.set_right(s.bx, bar_index + 1)
+        if not na(s.ln)
+            line.set_x2(s.ln, bar_index + 1)
+    ended
+
+// Session detection, each in its own timezone
+inAsia   = not na(time(timeframe.period, sessAsia, tzAsia))
+inLondon = not na(time(timeframe.period, sessLondon, tzLondon))
+inNY     = not na(time(timeframe.period, sessNY, tzNY))
+
+asiaEnded   = f_track(asia, inAsia, inAsia[1], colorAsia)
+londonEnded = f_track(london, inLondon, inLondon[1], colorLondon)
+nyEnded     = f_track(ny, inNY, inNY[1], colorNY)
+
+// Breakout reference: the most recently completed session
+var float prevSessHigh = na
+var float prevSessLow  = na
+
+if asiaEnded
+    prevSessHigh := asia.hi
+    prevSessLow  := asia.lo
+if londonEnded
+    prevSessHigh := london.hi
+    prevSessLow  := london.lo
+if nyEnded
+    prevSessHigh := ny.hi
+    prevSessLow  := ny.lo
+
+
+// Breakouts from previous session (confirmed: marker prints on bar close)
+breakAbove = showBreakout and barstate.isconfirmed and not na(prevSessHigh) and high > prevSessHigh and high[1] <= prevSessHigh
+breakBelow = showBreakout and barstate.isconfirmed and not na(prevSessLow) and low < prevSessLow and low[1] >= prevSessLow
+
+plotshape(breakAbove, title = "Session High Breakout",
+          style = shape.triangleup, location = location.belowbar,
+          color = colorBull, size = size.tiny, text = "BO")
+
+plotshape(breakBelow, title = "Session Low Breakdown",
+          style = shape.triangledown, location = location.abovebar,
+          color = colorBear, size = size.tiny, text = "BD")
+
+alertcondition(breakAbove, title = "Session High Breakout",
+               message = "Session Flow: price broke above previous session high on {{ticker}} ({{interval}})")
+
+alertcondition(breakBelow, title = "Session Low Breakdown",
+               message = "Session Flow: price broke below previous session low on {{ticker}} ({{interval}})")
