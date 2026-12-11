@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Capital41 | MIT License
-// CAPITAL41 STRUCTURE SWINGS v3
+// CAPITAL41 STRUCTURE SWINGS v4
 
 // What it does:
 // - Marks swing highs/lows and optional break of structure (BOS).
@@ -12,6 +12,13 @@
 // - ADDED: Persistent var line references (delete old, draw new on each swing).
 // - ADDED: Alert conditions for BOS up/down and new swing detection.
 // - ADDED: Separate toggle for level lines vs BOS markers.
+//
+// v4 changes:
+// - FIXED: Swing points are only taken from closed bars. The live bar is part
+//          of the pivot window, so a swing (label and alert) could appear and
+//          vanish mid-bar.
+// - FIXED: BOS fires once per swing level instead of every time price chops
+//          back across it.
 //
 // TradingView setup:
 // 1) Open TradingView -> Pine Editor.
@@ -26,7 +33,7 @@
 
 
 //@version=6
-indicator("Capital41 Structure Swings v3", overlay = true, max_labels_count = 200, max_lines_count = 200)
+indicator("Capital41 Structure Swings v4", overlay = true, max_labels_count = 200, max_lines_count = 200)
 
 // Inputs
 pivotLen    = input.int(5, "Pivot length", minval = 2, maxval = 20)
@@ -37,9 +44,11 @@ showLevels  = input.bool(true, "Show level lines at swings")
 colorBull = color.new(color.lime, 0)
 colorBear = color.new(color.red, 0)
 
-// Swing detection
-ph = ta.pivothigh(high, pivotLen, pivotLen)
-pl = ta.pivotlow(low, pivotLen, pivotLen)
+// Swing detection (only on closed bars: the live bar is part of the pivot window)
+phRaw = ta.pivothigh(high, pivotLen, pivotLen)
+plRaw = ta.pivotlow(low, pivotLen, pivotLen)
+ph = barstate.isconfirmed ? phRaw : na
+pl = barstate.isconfirmed ? plRaw : na
 
 if showSwings and not na(ph)
     label.new(bar_index - pivotLen, ph, "SH", style = label.style_label_down,
@@ -55,9 +64,12 @@ var float lastHigh = na
 var float lastLow  = na
 var line  highLine = na
 var line  lowLine  = na
+var bool  highBroken = false
+var bool  lowBroken  = false
 
 if not na(ph)
     lastHigh := ph
+    highBroken := false
     if showLevels
         line.delete(highLine)
         highLine := line.new(bar_index - pivotLen, ph, bar_index, ph,
@@ -65,14 +77,20 @@ if not na(ph)
 
 if not na(pl)
     lastLow := pl
+    lowBroken := false
     if showLevels
         line.delete(lowLine)
         lowLine := line.new(bar_index - pivotLen, pl, bar_index, pl,
                      color = color.new(colorBull, 50), style = line.style_dotted, extend = extend.right)
 
-// Break of structure (v2: non-repainting with barstate.isconfirmed)
-bosUp   = barstate.isconfirmed and not na(lastHigh) and close > lastHigh and close[1] <= lastHigh
-bosDown = barstate.isconfirmed and not na(lastLow) and close < lastLow and close[1] >= lastLow
+// Break of structure (confirmed, once per swing level)
+bosUp   = barstate.isconfirmed and not highBroken and not na(lastHigh) and close > lastHigh and close[1] <= lastHigh
+bosDown = barstate.isconfirmed and not lowBroken and not na(lastLow) and close < lastLow and close[1] >= lastLow
+
+if bosUp
+    highBroken := true
+if bosDown
+    lowBroken := true
 
 plotshape(showBOS and bosUp, title = "BOS Up", style = shape.triangleup,
           location = location.belowbar, color = colorBull, size = size.tiny, text = "BOS")
