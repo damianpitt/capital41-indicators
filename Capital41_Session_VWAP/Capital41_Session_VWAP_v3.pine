@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Capital41 | MIT License
-// CAPITAL41 SESSION VWAP v2
+// CAPITAL41 SESSION VWAP v3
 
 // What it does:
 // - Calculates an intraday VWAP that resets each session.
@@ -12,6 +12,15 @@
 // - ADDED: Status badge (VWAP level, % distance, above/below).
 // - ADDED: Alert conditions for VWAP and 1σ band crosses, gated by
 //          barstate.isconfirmed.
+//
+// v3 changes:
+// - FIXED: All-day sessions (starting 0000, e.g. 0000-2359 for 24/7 markets)
+//          reset at each new day in the session timezone. Before, they never
+//          reset and became an all-history VWAP.
+// - FIXED: A bar without volume no longer breaks the VWAP for the rest of the
+//          session; symbols with no volume data use an equal-weight average
+//          (badge shows TWAP).
+// - ADDED: Badge position input.
 //
 // TradingView setup:
 // 1) Open TradingView -> Pine Editor.
@@ -27,7 +36,7 @@
 
 
 //@version=6
-indicator("Capital41 Session VWAP v2", overlay = true, max_lines_count = 50)
+indicator("Capital41 Session VWAP v3", overlay = true)
 
 // Inputs
 useExchangeTz = input.bool(false, "Use exchange timezone")
@@ -40,16 +49,35 @@ showBands     = input.bool(false, "Show 1σ bands")
 bandMult      = input.float(1.0, "Band multiplier", minval = 0.1, maxval = 3.0)
 showOnlySession = input.bool(true, "Plot only during session")
 showBadge     = input.bool(true, "Show status badge")
+badgePos      = input.string("Top Right", "Badge position", options = ["Top Right", "Top Left", "Top Center", "Bottom Right", "Bottom Left", "Bottom Center", "Middle Right", "Middle Left"])
 
 colorVwap = color.new(color.blue, 0)
 colorBand = color.new(color.blue, 70)
 colorBull = color.new(color.lime, 0)
 colorBear = color.new(color.red, 0)
 
+f_pos(_p) =>
+    switch _p
+        "Top Left"      => position.top_left
+        "Top Center"    => position.top_center
+        "Bottom Right"  => position.bottom_right
+        "Bottom Left"   => position.bottom_left
+        "Bottom Center" => position.bottom_center
+        "Middle Right"  => position.middle_right
+        "Middle Left"   => position.middle_left
+        => position.top_right
 
-// Session detection
-inSession = useExchangeTz ? not na(time(timeframe.period, sessTimes)) : not na(time(timeframe.period, sessTimes, sessTz))
-newSession = inSession and not inSession[1]
+
+// Session detection (all-day sessions also reset when the session-timezone date changes)
+tzUsed     = useExchangeTz ? syminfo.timezone : sessTz
+inSession  = useExchangeTz ? not na(time(timeframe.period, sessTimes)) : not na(time(timeframe.period, sessTimes, sessTz))
+allDay     = str.substring(sessTimes, 0, 4) == "0000"
+sessDay    = dayofmonth(time, tzUsed)
+newSession = inSession and (not inSession[1] or (allDay and sessDay != sessDay[1]))
+
+// Volume weights (equal weights when the symbol has no volume data)
+hasVolume = ta.cum(nz(volume)) > 0
+w = hasVolume ? nz(volume) : 1.0
 
 
 // Session VWAP (manual)
@@ -64,9 +92,9 @@ if newSession
 
 if inSession
     tp = hlc3
-    cumPV += tp * volume
-    cumV  += volume
-    cumP2V += tp * tp * volume
+    cumPV += tp * w
+    cumV  += w
+    cumP2V += tp * tp * w
 
 vwap = cumV > 0 ? cumPV / cumV : na
 variance = cumV > 0 ? (cumP2V / cumV) - (vwap * vwap) : na
@@ -88,15 +116,16 @@ plot(lower, title = "VWAP Lower", color = colorBand, linewidth = 1)
 
 
 // Status badge
-var table status = table.new(position.top_right, 3, 1, border_width = 1)
+var table status = table.new(f_pos(badgePos), 3, 1, border_width = 1)
 if barstate.islast
     if showBadge and not na(vwap)
         dist    = vwap != 0 ? (close - vwap) / vwap * 100 : 0
         above   = close > vwap
         posText = above ? " ABOVE " : " BELOW "
         posBg   = above ? color.new(colorBull, 65) : color.new(colorBear, 65)
+        avgName = hasVolume ? " VWAP " : " TWAP "
 
-        table.cell(status, 0, 0, " VWAP " + str.tostring(vwap, format.mintick) + " ",
+        table.cell(status, 0, 0, avgName + str.tostring(vwap, format.mintick) + " ",
                    bgcolor = color.new(colorVwap, 70), text_color = color.white, text_size = size.tiny)
         table.cell(status, 1, 0, " " + str.tostring(dist, "#.##") + "% ",
                    bgcolor = above ? color.new(colorBull, 70) : color.new(colorBear, 70),
