@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Capital41 | MIT License
-// CAPITAL41 WILLIAMS FLOW SIMPLE v2
+// CAPITAL41 WILLIAMS FLOW SIMPLE v3
 
 // What it does:
 // - Uses higher timeframe Williams %R as a regime filter (bull, bear, chop).
@@ -10,6 +10,14 @@
 // v2 changes:
 // - FIXED: Williams %R line color changed from color.black (invisible on dark
 //   themes) to a user-configurable input color (default: teal).
+//
+// v3 changes:
+// - FIXED: HTF Williams %R taken from the last closed HTF bar ([1] with
+//          lookahead_on). Live bars used the still-forming HTF bar while
+//          history used the finished one, so signals changed on reload.
+// - FIXED: Hiding signals no longer disables the alerts.
+// - FIXED: Volume filter is skipped on symbols with no volume data instead of
+//          blocking every signal.
 //
 // TradingView setup:
 // 1) Open TradingView -> Pine Editor.
@@ -25,7 +33,7 @@
 
 
 //@version=6
-indicator("Capital41 Williams Flow Simple v2", overlay = false, max_labels_count = 50)
+indicator("Capital41 Williams Flow Simple v3", overlay = false)
 
 // Inputs tuned for 30m-4H
 len         = input.int(14, "Williams %R length", minval = 2)
@@ -49,7 +57,8 @@ wr_manual(_high, _low, _close, _len) =>
     rng == 0 ? -50.0 : (hh - _close) / rng * -100
 
 wrCurr = wr_manual(high, low, close, len)
-wrHTF  = request.security(syminfo.tickerid, htf, wr_manual(high, low, close, len), lookahead = barmerge.lookahead_off)
+// Last closed HTF bar: identical on historical and live bars
+wrHTF  = request.security(syminfo.tickerid, htf, wr_manual(high, low, close, len)[1], lookahead = barmerge.lookahead_on)
 
 
 // Regime
@@ -58,17 +67,18 @@ regimeBear = wrHTF < -55
 regimeChop = not (regimeBull or regimeBear)
 
 
-// Volume filter
+// Volume filter (skipped when the symbol has no volume data)
+hasVolume = ta.cum(nz(volume)) > 0
 volSma = ta.sma(volume, volLookback)
-volOK  = volume > volSma * volMult
+volOK  = not hasVolume or volume > volSma * volMult
 
 
 // Flow signals
 os = -80.0
 ob = -20.0
 
-flowLong  = showSignals and regimeBull and volOK and wrCurr > os and wrCurr[1] <= os and barstate.isconfirmed
-flowShort = showSignals and regimeBear and volOK and wrCurr < ob and wrCurr[1] >= ob and barstate.isconfirmed
+flowLong  = regimeBull and volOK and wrCurr > os and wrCurr[1] <= os and barstate.isconfirmed
+flowShort = regimeBear and volOK and wrCurr < ob and wrCurr[1] >= ob and barstate.isconfirmed
 
 
 // Plots (v2: wrLineColor replaces color.black)
@@ -78,10 +88,10 @@ hline(ob, "Overbought", color = color.new(colorBear, 50))
 
 bgcolor(showBg ? (regimeBull ? color.new(colorBull, 92) : regimeBear ? color.new(colorBear, 92) : colorChop) : na)
 
-plotshape(flowLong, title = "Flow Long", style = shape.triangleup,
+plotshape(showSignals and flowLong, title = "Flow Long", style = shape.triangleup,
           location = location.bottom, color = colorBull, size = size.tiny, text = "L")
 
-plotshape(flowShort, title = "Flow Short", style = shape.triangledown,
+plotshape(showSignals and flowShort, title = "Flow Short", style = shape.triangledown,
           location = location.top, color = colorBear, size = size.tiny, text = "S")
 
 alertcondition(flowLong, title = "Flow Long",
