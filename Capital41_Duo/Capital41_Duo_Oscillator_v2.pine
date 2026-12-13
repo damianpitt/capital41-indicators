@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Capital41 | MIT License
-// CAPITAL41 DUO OSCILLATOR (Companion)
+// CAPITAL41 DUO OSCILLATOR v2 (Companion)
 //
 // What it does:
 // - Fuses RSI (0-100) and Williams %R (-100 to 0, normalized to 0-100) into a
@@ -7,6 +7,10 @@
 // - Low values = both oversold (buy zone), high values = both overbought (sell zone).
 // - Zone lines calculated from the RSI and W%R thresholds.
 // - Background matches the main Duo indicator coloring.
+//
+// v2 changes:
+// - FIXED: Zone cross alerts gated by barstate.isconfirmed, so they cannot fire
+//          and retract within the same bar.
 //
 // TradingView setup:
 // 1) Open TradingView -> Pine Editor.
@@ -21,7 +25,7 @@
 
 
 //@version=6
-indicator("Capital41 Duo Oscillator", overlay = false)
+indicator("Capital41 Duo Oscillator v2", overlay = false)
 
 // Inputs (sync with Capital41 Duo)
 rsiLen     = input.int(14, "RSI length", minval = 2)
@@ -106,11 +110,12 @@ alertcondition(bothOversold and barstate.isconfirmed, title = "Duo Osc Oversold"
 alertcondition(bothOverbought and barstate.isconfirmed, title = "Duo Osc Overbought",
                message = "Duo Oscillator: both overbought on {{ticker}} ({{interval}})")
 
+// Crosses hoisted so ta.* runs every bar, then confirmed on bar close
 bullCross = ta.crossover(duoSm, obZone)
 bearCross = ta.crossunder(duoSm, osZone)
 
-alertcondition(bullCross, title = "Duo Osc Bull Cross",
+alertcondition(bullCross and barstate.isconfirmed, title = "Duo Osc Bull Cross",
                message = "Duo Oscillator: crossed above overbought zone on {{ticker}} ({{interval}})")
 
-alertcondition(bearCross, title = "Duo Osc Bear Cross",
+alertcondition(bearCross and barstate.isconfirmed, title = "Duo Osc Bear Cross",
                message = "Duo Oscillator: crossed below oversold zone on {{ticker}} ({{interval}})")

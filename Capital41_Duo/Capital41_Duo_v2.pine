@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Capital41 | MIT License
-// CAPITAL41 DUO (RSI + Williams %R)
+// CAPITAL41 DUO v2 (RSI + Williams %R)
 //
 // What it does:
 // - Dual oscillator overlay: RSI (0-100) and Williams %R (standard -100 to 0).
@@ -7,6 +7,11 @@
 //   red when both are overbought, gray otherwise.
 // - Two large blue badges show live RSI and W%R values.
 // - Configurable alert when both oscillators enter oversold or overbought territory.
+//
+// v2 changes:
+// - FIXED: Alert messages used {{rsiOS}}/{{wrOS}}, which are not TradingView
+//          placeholders and printed as literal text.
+// - ADDED: Badge position input.
 //
 // TradingView setup:
 // 1) Open TradingView -> Pine Editor.
@@ -22,7 +27,7 @@
 
 
 //@version=6
-indicator("Capital41 Duo", overlay = true)
+indicator("Capital41 Duo v2", overlay = true)
 
 // Inputs
 rsiLen     = input.int(14, "RSI length", minval = 2)
@@ -34,11 +39,23 @@ wrOB       = input.float(-8.0, "W%R overbought level", minval = -50.0, maxval = 
 requireTurn = input.bool(true, "Require turn confirmation")
 showBg     = input.bool(true, "Show background")
 showBadge  = input.bool(true, "Show status badge")
+badgePos   = input.string("Bottom Left", "Badge position", options = ["Top Right", "Top Left", "Top Center", "Bottom Right", "Bottom Left", "Bottom Center", "Middle Right", "Middle Left"])
 
 colorBull    = color.new(color.green, 0)
 colorBear    = color.new(color.red, 0)
 colorBadge   = color.new(color.blue, 0)
 colorNeutral = color.new(color.gray, 0)
+
+f_pos(_p) =>
+    switch _p
+        "Top Left"      => position.top_left
+        "Top Center"    => position.top_center
+        "Bottom Right"  => position.bottom_right
+        "Bottom Left"   => position.bottom_left
+        "Bottom Center" => position.bottom_center
+        "Middle Right"  => position.middle_right
+        "Middle Left"   => position.middle_left
+        => position.top_right
 
 
 // RSI (0-100)
@@ -67,7 +84,7 @@ bgcolor(showBg ? (bothOversold ? color.new(colorBull, 75) : bothOverbought ? col
 
 
 // Status badge (2 large blue boxes, white text)
-var table status = table.new(position.bottom_left, 2, 1, border_width = 2)
+var table status = table.new(f_pos(badgePos), 2, 1, border_width = 2)
 if barstate.islast
     if showBadge
         rsiText = " RSI " + str.tostring(rsi, "#.0") + " "
@@ -82,7 +99,7 @@ if barstate.islast
 
 // Alerts (non-repainting, configurable via oversold/overbought inputs)
 alertcondition(bothOversold and barstate.isconfirmed, title = "Duo Oversold",
-               message = "Capital41 Duo: RSI < {{rsiOS}} + W%R < {{wrOS}} on {{ticker}} ({{interval}})")
+               message = "Capital41 Duo: RSI and W%R both oversold on {{ticker}} ({{interval}})")
 
 alertcondition(bothOverbought and barstate.isconfirmed, title = "Duo Overbought",
-               message = "Capital41 Duo: RSI > {{rsiOB}} + W%R > {{wrOB}} on {{ticker}} ({{interval}})")
+               message = "Capital41 Duo: RSI and W%R both overbought on {{ticker}} ({{interval}})")
