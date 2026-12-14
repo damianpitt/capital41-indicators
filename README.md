@@ -10,92 +10,92 @@ Every script is fully standalone: paste into Pine Editor, save, and add to chart
 
 ### Market Structure
 
-- **Liquidity Sweep** 
-  Detects stop-hunt sweeps beyond swing highs/lows with volume confirmation. Tracks consecutive sweeps at similar levels for higher-probability setups.
+- **Liquidity Sweep v2** 
+  Marks stop hunts: a bar that pokes beyond the recent high or low, then closes back inside on above-average volume. Repeat sweeps at the same level are flagged as higher probability.
 
-- **Liquidity Void Imbalance Map** 
-  Identifies Fair Value Gaps (FVGs) on LTF and optional HTF. Merges overlapping zones, tracks fill percentage and age, computes urgency rankings, and highlights breaker events.
+- **Liquidity Void Imbalance Map v2** 
+  Maps fair value gaps on your timeframe and a higher one. Shows how old each gap is and how much has been filled, and flags a breaker when price closes through a filled gap. Best on 5m-1h.
 
-- **Structure Swings v3** 
-  Marks swing highs/lows via pivot detection and Break of Structure (BOS). Draws persistent level lines that update only on new swings.
+- **Structure Swings v4** 
+  Marks swing highs and lows and keeps a line at the latest ones. Flags a Break of Structure (BOS) when price closes through the last swing.
 
-- **Order Block Detector v2** 
-  Finds institutional demand/supply zones — the last opposing candle before an impulse move. Tracks mitigation, age-fades boxes, and prevents duplicate zones.
+- **Order Block Detector v3** 
+  Boxes the last opposite candle before a strong impulse move: demand zones below price, supply zones above. Each zone shows if it is fresh, tested (gray) or broken (dashed), and fades with age.
   
-- **Divergence Detector v2** 
-  Detects regular and hidden divergences on both RSI and Williams %R. Draws divergence lines on price, scores conviction (DIV+ when both oscillators agree).
+- **Divergence Detector v3** 
+  Finds regular (reversal) and hidden (continuation) divergences on RSI and Williams %R and draws them on price. DIV+ marks the strongest setups, where both oscillators agree.
 
 
 ### Confluence & Signals
 
-- **Confluence Core** 
-  Combines MA trend, RSI, Williams %R, and Liquidity Sweep into a single signal with three strictness modes (Strict / Standard / Loose).
+- **Confluence Core v2** 
+  One long/short signal that needs four things at once: MA trend, RSI, Williams %R and a liquidity sweep. Pick Strict, Standard or Loose to control how often it fires.
   
-- **Fusion Scalp v3** 
-  Four-condition confluence: EMA trend + RSI + Williams %R + ATR/Volume expansion.
+- **Fusion Scalp v4** 
+  Signals only when four conditions line up: EMA trend, RSI and Williams %R turning from an extreme, and rising volatility and volume. Built for 30m entries.
   
-- **Fusion Oscillator v3** 
-  Companion 0-100 oscillator for the Fusion Scalp system. Maps all four conditions into a composite score.
+- **Fusion Oscillator v4** 
+  Fusion Scalp's four conditions as a 0-100 score in a separate pane. Above 75 = strong bullish confluence, below 25 = strong bearish.
   
-- **Capital41 Duo** 
-  RSI and Williams %R combined into a simple starting signal, with reversal checks and normalization. Background shifts when both oscillators agree on oversold or overbought.
+- **Capital41 Duo v2** 
+  The quickest read in the suite. Shows live RSI and Williams %R values on the chart and colors the background green when both are oversold, red when both are overbought.
 	
-- **Capital41 Duo Oscillator** 
-  Companion 0-100 oscillator for the Duo.
+- **Capital41 Duo Oscillator v2** 
+  Duo in a separate pane: RSI and Williams %R merged into one 0-100 line with buy and sell zones.
 
 
 ### Trend & Regime
 
-- **Regime Matrix v3** 
-  Classifies bars into Trend, Expansion, Compression, or Mean Reversion using Hurst exponent, ADX slope, and realized volatility. Auto-adapts EMA length and ATR stop width per regime.
+- **Regime Matrix v4** 
+  Labels the market as Trend, Expansion, Compression, Mean Reversion or Neutral and colors the background to match. Plots an EMA and ATR stops that adapt to the regime, plus a 0-100 pressure reading.
 
 - **ADX Filter v3** 
-  ADX with DI+ and DI- directional lines, fill shading, strong trend threshold, status badge, and alerts.
+  Measures trend strength with ADX and direction with DI+ and DI-. Highlights when the trend is strong enough to trade and alerts on DI crosses.
 
-- **Williams Flow v2** 
-  HTF Williams %R regime filter with current-TF flow signals. User-configurable line color for dark/light theme compatibility.
+- **Williams Flow v3** 
+  Uses higher-timeframe Williams %R to label the market bull, bear or chop, then signals when the current Williams %R leaves oversold or overbought with volume behind it.
 
 
 ### Volatility & Levels
 
 - **ATR Volatility Bands v2**
-  ATR-based upper/lower bands around a moving average with optional recent-range box and volatility expansion highlighting.
+  ATR bands around a moving average that show the normal price range. Highlights volatility expansion and can box the recent high/low range.
   
-- **PDH/PDL Levels v3** 
-  Previous Day/Week/Month High/Low with midpoints, right-edge labels, level fills, touch/breakout detection, and proximity badge.
+- **PDH/PDL Levels v4** 
+  Previous day high, low and midpoint, with optional previous week and month levels. Alerts when price touches or breaks a level.
   
-- **Session VWAP v2** 
-  Manual intraday VWAP with standard deviation bands that resets each session. Configurable session times and timezone.
+- **Session VWAP v3** 
+  VWAP with standard deviation bands that resets every session. Price above VWAP = bullish bias, below = bearish. Falls back to a time-weighted average on symbols without volume.
 
 
 ### Session & Calendar
 
-- **Session Flow v2** 
-  Draws color-coded session boxes for Asia, London, and New York. Tracks session highs/lows, open lines, breakout markers, and range comparisons.
+- **Session Flow v3** 
+  Boxes the Asia, London and New York sessions in their local time zones, with daylight saving handled. Tracks each session's high and low and flags breaks of the prior session's range.
   
-- **Opening Drive Playbook v2** 
-  Builds a dynamic Opening Drive range from the first 30/60 minutes. Computes drive pace, relative volume, adaptive continuation/fade triggers, gap size, and pullback depth.
+- **Opening Drive Playbook v3** 
+  Measures the first 30 or 60 minutes after the open: range, pace and relative volume. Projects continuation and fade levels, and tracks the gap and the deepest pullback after the first breakout. Best on 5m-30m.
   
-- **Key Calendar** 
-  Marks recurring market-structure dates: month/quarter/year opens, OPEX, earnings kickoff, Russell rebalance, and two custom date slots.
+- **Key Calendar v2** 
+  Marks the dates that move flows: month, quarter and year turns, monthly and quarterly OPEX, earnings season kickoff and the Russell rebalance. Two custom slots for your own dates.
 
 
 ### Crypto-Specific
 
-- **Crypto Perp Stress** 
-  Detects stress in crypto perpetual markets using the basis (spot vs perp), open interest impulse, and liquidation "wick" behavior. Includes weekend sensitivity adjustments.
+- **Crypto Perp Stress v2** 
+  Spots crowded positioning in crypto perpetuals from the spot-perp basis, open interest and liquidation wicks. Flags long and short squeeze risk, cascades and resets. Set the spot, perp and OI symbols in the inputs first.
 
 
 ### Strategies (Backtestable)
 
-- **C41 Core Strategy v2** 
-  MA + RSI + Williams %R strategy with entry-locked ATR stop-loss and take-profit. Set to a realistic 0.075% commission.
+- **Core Strategy v3** 
+  The simple baseline: enters when MA trend, RSI and Williams %R agree, with an ATR stop-loss and take-profit fixed at entry. Backtests include 0.075% commission and 2 ticks of slippage.
   
-- **C41 Oscillator** 
-  Companion 0-100 oscillator for the C41 Core Strategy.
+- **Core Strategy Oscillator v2** 
+  Core Strategy's three conditions as a 0-100 score in a separate pane.
   
-- **Fusion Core Strategy v3**
-  Converts the Fusion system into a backtestable strategy with entry-locked ATR TP/SL that doesn't shift bar-to-bar.
+- **Fusion Core Strategy v4**
+  Backtests the Fusion system. Enters on the Fusion Scalp signal (or the oscillator threshold) and exits on momentum fade, EMA failure or the ATR stop/target fixed at entry. Same costs as Core Strategy.
 
 
 ## Example Charts
@@ -109,7 +109,7 @@ Capital41 Duo applied across equities, crypto, FX, indices, and commodities:
 | ![Gold CFD](Capital41_Duo/Example%20Charts/Gold%20CFD%202026-04-10.png) | ![TSLA](Capital41_Duo/Example%20Charts/TSLA%202026-04-16.png) |
 | **Gold CFD** — commodity | **TSLA** — equity |
 
-Full set in [`Capital41_Duo/Example Charts/`](Capital41_Duo/Example%20Charts) — AMZN, BTC, CHF/USD, Copper CFD, ETH, Gold CFD, Nasdaq 100, Nikkei 225, RACE.MI, Silver, TSLA, USD/AUD.
+Full set in [`Capital41_Duo/Example Charts/`](Capital41_Duo/Example%20Charts) — AMZN, BTC, CHF/USD, Copper CFD, ETH, Gold CFD, LINK, Nasdaq 100, Nikkei 225, RACE.MI, Silver, TSLA, USD/AUD.
 
 
 ## Quick Start
@@ -123,7 +123,7 @@ Full set in [`Capital41_Duo/Example Charts/`](Capital41_Duo/Example%20Charts) �
 ## Design Principles
 
 - **PineScript v6** — all scripts use the latest version as of 2026.
-- **Non-repainting** — every marker and alert is gated by `barstate.isconfirmed`, or derives from pivots that are confirmed on both sides. Nothing prints mid-bar and then disappears.
+- **Non-repainting** — every marker and alert is gated by `barstate.isconfirmed`, including pivot-based swings, and higher-timeframe values come from the last closed bar. Nothing prints mid-bar and then disappears.
 - **Standalone** — every script works independently with no imports or dependencies.
 - **Consistent conventions** — lime/red color scheme, "L"/"S" signal labels, status badges, and `"<Script>: <event> on {{ticker}} ({{interval}})"` alert messages across the suite.
 
